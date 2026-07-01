@@ -100,6 +100,27 @@
     padding: 14px 0;
   }
   #touch-controls button:active { background: #232936; }
+  #save-score input {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid #3a4150;
+    border-radius: 6px;
+    color: var(--text);
+    padding: 8px;
+    font-size: 13px;
+    margin: 6px 0;
+  }
+  #submit-score { background: var(--bat-yellow); color: #101318; width: 100%; }
+  #submit-score:disabled { opacity: 0.6; cursor: default; }
+  #leaderboard {
+    list-style: decimal;
+    padding-left: 18px;
+    margin: 6px 0 0;
+    font-size: 12.5px;
+    line-height: 1.8;
+    max-height: 170px;
+    overflow-y: auto;
+  }
   @media (max-width: 640px), (pointer: coarse) and (max-height: 900px) {
     body { align-items: flex-start; }
     #app { flex-direction: column; align-items: center; gap: 8px; padding-bottom: 80px; margin: auto; }
@@ -138,8 +159,17 @@
       <div><div class="label">Livello</div><div class="value small" id="level">1</div></div>
       <div><div class="label">Linee</div><div class="value small" id="lines">0</div></div>
     </div>
+    <div class="card" id="save-score" style="display:none;">
+      <div class="label">Salva il punteggio</div>
+      <input id="nickname" type="text" maxlength="20" placeholder="Il tuo nome">
+      <button id="submit-score">Salva punteggio</button>
+    </div>
     <button id="start">Gioca</button>
     <button id="pause">Pausa (P)</button>
+    <div class="card" id="leaderboard-card">
+      <div class="label">Classifica di Gotham</div>
+      <ol id="leaderboard"></ol>
+    </div>
     <div class="help">← → muovi<br>↑ ruota &nbsp;·&nbsp; ↓ scendi<br>Spazio: caduta rapida<br>P: pausa</div>
   </div>
 </div>
@@ -184,6 +214,69 @@
   var over = true, paused = false, raf = null, last = 0, acc = 0;
   var high = parseInt(localStorage.getItem('gotham-tetris-high') || '0', 10);
   el.high.textContent = high;
+
+  var SUPABASE_URL = 'https://upwbjikhmpksaiqhwajt.supabase.co';
+  var SUPABASE_ANON_KEY = 'sb_publishable_6mw4dHleo-aYeLmbVNCUXw_5l5LpILQ';
+
+  function supaHeaders(extra) {
+    var h = { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY };
+    if (extra) for (var k in extra) h[k] = extra[k];
+    return h;
+  }
+
+  function loadLeaderboard() {
+    fetch(SUPABASE_URL + '/rest/v1/scores?select=nickname,score&order=score.desc&limit=10', {
+      headers: supaHeaders()
+    }).then(function (r) { return r.ok ? r.json() : []; })
+      .then(renderLeaderboard)
+      .catch(function () {});
+  }
+
+  function renderLeaderboard(rows) {
+    var ol = document.getElementById('leaderboard');
+    ol.innerHTML = '';
+    if (!rows || !rows.length) {
+      var li0 = document.createElement('li');
+      li0.style.listStyle = 'none';
+      li0.style.color = 'var(--text-dim)';
+      li0.textContent = 'Ancora nessun punteggio';
+      ol.appendChild(li0);
+      return;
+    }
+    rows.forEach(function (row) {
+      var li = document.createElement('li');
+      li.textContent = row.nickname + ' — ' + row.score;
+      ol.appendChild(li);
+    });
+  }
+
+  function submitScore(nickname, value) {
+    return fetch(SUPABASE_URL + '/rest/v1/scores', {
+      method: 'POST',
+      headers: supaHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
+      body: JSON.stringify({ nickname: nickname, score: value })
+    });
+  }
+
+  var nicknameInput = document.getElementById('nickname');
+  var saveScoreCard = document.getElementById('save-score');
+  var submitBtn = document.getElementById('submit-score');
+  nicknameInput.value = localStorage.getItem('gotham-tetris-name') || '';
+
+  submitBtn.addEventListener('click', function () {
+    var name = nicknameInput.value.trim().slice(0, 20) || 'Batman anonimo';
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Salvataggio...';
+    submitScore(name, score).then(function (r) {
+      if (!r.ok) throw new Error('save failed');
+      localStorage.setItem('gotham-tetris-name', name);
+      submitBtn.textContent = 'Salvato';
+      loadLeaderboard();
+    }).catch(function () {
+      submitBtn.textContent = 'Errore, riprova';
+      submitBtn.disabled = false;
+    });
+  });
 
   function newBoard() {
     board = [];
@@ -284,10 +377,16 @@
   function gameOver() {
     over = true;
     cancelAnimationFrame(raf);
-    if (score >= high) localStorage.setItem('gotham-tetris-high', String(high));
+    if (score > high) { high = score; el.high.textContent = high; }
+    localStorage.setItem('gotham-tetris-high', String(high));
     draw();
     overlay('Game over', 'Punteggio: ' + score);
     el.start.textContent = 'Rigioca';
+    if (score > 0) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Salva punteggio';
+      saveScoreCard.style.display = 'block';
+    }
   }
 
   function overlay(title, sub) {
@@ -392,6 +491,7 @@
     queue = [];
     score = 0; lines = 0; level = 1; dropInterval = 800;
     over = false; paused = false; last = 0; acc = 0;
+    saveScoreCard.style.display = 'none';
     spawn();
     updateHud();
     el.start.textContent = 'Ricomincia';
@@ -464,6 +564,7 @@
   draw();
   drawNext();
   overlay('Premi "Gioca"');
+  loadLeaderboard();
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(function () {});
